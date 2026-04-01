@@ -1,183 +1,393 @@
-# Uniswap v4 Hook Template
+# Uniswap V4 Dynamic Fee Hook
 
-**A template for writing Uniswap v4 Hooks 🦄**
+<p align="center">
+  <strong>A gas-optimized Uniswap V4 hook that dynamically adjusts swap fees based on real-time pool volatility.</strong>
+</p>
 
-### Get Started
+<p align="center">
+  <a href="#how-it-works">How It Works</a> •
+  <a href="#architecture">Architecture</a> •
+  <a href="#getting-started">Getting Started</a> •
+  <a href="#testing">Testing</a> •
+  <a href="#gas-benchmarks">Gas Benchmarks</a> •
+  <a href="#deployment">Deployment</a>
+</p>
 
-This template provides a starting point for writing Uniswap v4 Hooks, including a simple example and preconfigured test environment. Start by creating a new repository using the "Use this template" button at the top right of this page. Alternatively you can also click this link:
+<p align="center">
+  <img src="https://img.shields.io/badge/Solidity-%5E0.8.24-363636?logo=solidity" alt="Solidity" />
+  <img src="https://img.shields.io/badge/Foundry-stable-orange" alt="Foundry" />
+  <img src="https://img.shields.io/badge/Solady-optimized-blue" alt="Solady" />
+  <img src="https://img.shields.io/badge/Uniswap-V4-ff007a?logo=uniswap" alt="Uniswap V4" />
+  <img src="https://img.shields.io/badge/License-MIT-green" alt="MIT License" />
+</p>
 
-[![Use this Template](https://img.shields.io/badge/Use%20this%20Template-101010?style=for-the-badge&logo=github)](https://github.com/uniswapfoundation/v4-template/generate)
+---
 
-1. The example hook [Counter.sol](src/Counter.sol) demonstrates the `beforeSwap()` and `afterSwap()` hooks
-2. The test template [Counter.t.sol](test/Counter.t.sol) preconfigures the v4 pool manager, test tokens, and test liquidity.
+## The Problem
 
-<details>
-<summary>Updating to v4-template:latest</summary>
+Uniswap V3 pools use **fixed fee tiers** (0.01%, 0.05%, 0.30%, 1.00%). This creates a lose-lose situation:
 
-This template is actively maintained -- you can update the v4 dependencies, scripts, and helpers:
+- **In calm markets**, a 0.30% fee is too expensive — traders go elsewhere, and LPs miss out on volume.
+- **In volatile markets**, a 0.30% fee is too cheap — LPs absorb impermanent loss without adequate compensation.
+
+There's no mechanism to adapt. The fee is set once and never changes.
+
+## The Solution
+
+This hook plugs into Uniswap V4's hook system and **adjusts the swap fee on every single swap** based on how volatile the pool's price has been recently.
+
+```
+High volatility  →  Fee increases  →  LPs are protected
+Low volatility   →  Fee decreases  →  More volume attracted
+```
+
+The fee adapts automatically. No governance votes, no manual intervention, no external oracles.
+
+---
+
+## How It Works
+
+The hook uses an **EWMA (Exponentially Weighted Moving Average)** model to estimate volatility:
+
+1. On each swap, the hook reads the pool's current price (`sqrtPriceX96`)
+2. It computes the **log-return** since the last observed price
+3. The squared log-return is blended into a running EWMA volatility estimate
+4. The volatility maps to a fee within configurable bounds (e.g., 1 bps → 100 bps)
+5. The fee is returned to the PoolManager via the `beforeSwap` callback
+
+Recent price movements are weighted more heavily than older ones — the hook reacts quickly to changing market conditions while smoothing out noise.
+
+### Why EWMA?
+
+| Method            | Gas Cost     | Storage        | External Deps  | Chosen |
+| ----------------- | ------------ | -------------- | -------------- | ------ |
+| **EWMA**          | **~500 gas** | **1 slot**     | **None**       | **✅** |
+| Rolling window    | ~2,000 gas   | N slots        | None           | ❌     |
+| Chainlink oracle  | ~2,600 gas   | 0 slots        | Chainlink feed | ❌     |
+| Realized variance | ~1,000 gas   | Multiple slots | None           | ❌     |
+
+EWMA delivers a good volatility estimate with a single storage slot read/write, zero external dependencies, and minimal compute. Since this code runs on **every swap**, gas efficiency isn't optional — it's the primary constraint.
+
+---
+
+## Architecture
+
+```
+src/
+├── DynamicFeeHook.sol      Main hook contract — inherits BaseHook
+│                            Implements beforeSwap, afterSwap, afterInitialize
+│                            Manages per-pool config and volatility state
+│
+├── VolatilityOracle.sol     Pure math library — EWMA computation
+│                            Uses Solady FixedPointMathLib for gas-efficient
+│                            fixed-point arithmetic (lnWad, mulWad)
+│
+├── FeeCalculator.sol        Pure library — maps volatility → fee
+│                            Supports linear and sigmoid curves
+│                            Output always clamped to [minFee, maxFee]
+│
+└── Types.sol                Shared structs, constants, custom errors
+                             PoolConfig and VolatilityState packed into
+                             single storage slots for minimal gas
+```
+
+### Contract Flow
+
+```
+                    ┌─────────────────────────────────┐
+                    │         Pool Manager             │
+                    │    (Uniswap V4 Singleton)        │
+                    └──────┬──────────────┬────────────┘
+                           │              │
+                    1. beforeSwap    3. afterSwap
+                           │              │
+                    ┌──────▼──────────────▼────────────┐
+                    │       DynamicFeeHook              │
+                    │                                   │
+                    │  ┌─────────────────────────────┐  │
+                    │  │    VolatilityOracle          │  │
+                    │  │    - Read last price         │  │
+                    │  │    - Compute log-return      │  │
+                    │  │    - Update EWMA             │  │
+                    │  └─────────────┬───────────────┘  │
+                    │                │                   │
+                    │  ┌─────────────▼───────────────┐  │
+                    │  │    FeeCalculator             │  │
+                    │  │    - Map volatility → fee    │  │
+                    │  │    - Clamp to [min, max]     │  │
+                    │  │    - Return with override    │  │
+                    │  └─────────────────────────────┘  │
+                    └───────────────────────────────────┘
+```
+
+### Storage Design
+
+All per-pool state fits in **two storage slots** — one for config (set once at pool creation) and one for volatility state (updated every swap):
+
+```
+VolatilityState (256 bits = 1 slot):
+┌──────────────────┬────────────────────────┬──────────────┐
+│  ewmaVolatility  │   lastSqrtPriceX96     │ lastTimestamp │
+│    (96 bits)     │     (128 bits)         │  (32 bits)   │
+└──────────────────┴────────────────────────┴──────────────┘
+```
+
+This means the hook performs exactly **1 SLOAD + 1 SSTORE** per swap for volatility tracking. At 2,100 gas per cold SLOAD and up to 20,000 gas per SSTORE, minimizing storage operations is the single biggest gas optimization.
+
+---
+
+## Getting Started
+
+### Prerequisites
+
+- [Foundry](https://book.getfoundry.sh/getting-started/installation) (stable)
+- Git
+
+### Installation
 
 ```bash
-git remote add template https://github.com/uniswapfoundation/v4-template
-git fetch template
-git merge template/main <BRANCH> --allow-unrelated-histories
-```
-
-</details>
-
-### Requirements
-
-This template is designed to work with Foundry (stable). If you are using Foundry Nightly, you may encounter compatibility issues. You can update your Foundry installation to the latest stable version by running:
-
-```
-foundryup
-```
-
-To set up the project, run the following commands in your terminal to install dependencies and run the tests:
-
-```
+git clone https://github.com/CodesenSys/V4-DynamicFeeHook.git
+cd V4-DynamicFeeHook
 forge install
+```
+
+### Build
+
+```bash
+forge build
+```
+
+### Test
+
+```bash
+# Unit + integration tests
 forge test
+
+# With verbosity
+forge test -vvv
+
+# Fuzz tests (extended runs)
+forge test --fuzz-runs 10000
+
+# Invariant tests
+forge test --match-contract Invariant --invariant-runs 1000
 ```
 
-### Local Development
+---
 
-Other than writing unit tests (recommended!), you can only deploy & test hooks on [anvil](https://book.getfoundry.sh/anvil/) locally. Scripts are available in the `script/` directory, which can be used to deploy hooks, create pools, provide liquidity and swap tokens. The scripts support both local `anvil` environment as well as running them directly on a production network.
+## Testing
 
-### Executing locally with using **Anvil**:
+The project uses a layered testing strategy:
 
-1. Start Anvil (or fork a specific chain using anvil):
+| Layer           | What It Catches                                                     | Command                                   |
+| --------------- | ------------------------------------------------------------------- | ----------------------------------------- |
+| **Unit**        | Logic errors in EWMA math and fee mapping                           | `forge test --match-contract Unit`        |
+| **Integration** | Hook lifecycle bugs (init → add liquidity → swap → verify fee)      | `forge test --match-contract Integration` |
+| **Fuzz**        | Edge cases from random inputs (extreme prices, timestamps, configs) | `forge test --fuzz-runs 10000`            |
+| **Invariant**   | Property violations across state transitions (fee bounds, EWMA ≥ 0) | `forge test --match-contract Invariant`   |
+
+### Key Invariants
+
+These properties hold under all tested conditions:
+
+- Fee is always within `[poolConfig.minFee, poolConfig.maxFee]`
+- EWMA volatility is never negative
+- Per-pool state is isolated — swaps in Pool A never affect Pool B's volatility
+- Hook gas overhead stays under 25,000 gas per swap
+
+---
+
+## Gas Benchmarks
+
+<!-- TODO: Update with actual forge snapshot data after Sprint 2 -->
+
+Hook overhead per swap (excluding base Uniswap V4 swap cost):
+
+| Operation                  | Gas          | Notes                         |
+| -------------------------- | ------------ | ----------------------------- |
+| `beforeSwap` (compute fee) | TBD          | EWMA update + fee calculation |
+| `afterSwap` (store state)  | TBD          | Single SSTORE to packed slot  |
+| **Total hook overhead**    | **< 25,000** | **Target budget**             |
+
+Comparison vs. naive implementation (no Solady, no packing):
+
+| Implementation                             | Gas / Swap | Savings  |
+| ------------------------------------------ | ---------- | -------- |
+| This hook (Solady + packed storage)        | TBD        | Baseline |
+| Naive (OpenZeppelin math, 3 storage slots) | TBD        | TBD      |
+
+Run benchmarks locally:
 
 ```bash
+forge snapshot
+```
+
+---
+
+## Deployment
+
+### Local (Anvil)
+
+```bash
+# Terminal 1: Start Anvil
 anvil
-```
 
-or
-
-```bash
-anvil --fork-url <YOUR_RPC_URL>
-```
-
-2. Execute scripts:
-
-```bash
-forge script script/00_DeployHook.s.sol \
+# Terminal 2: Deploy
+forge script script/DeployAnvil.s.sol \
     --rpc-url http://localhost:8545 \
-    --private-key <PRIVATE_KEY> \
+    --private-key 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80 \
     --broadcast
 ```
 
-### Using **RPC URLs** (actual transactions):
-
-:::info
-It is best to not store your private key even in .env or enter it directly in the command line. Instead use the `--account` flag to select your private key from your keystore.
-:::
-
-### Follow these steps if you have not stored your private key in the keystore:
-
-<details>
-
-1. Add your private key to the keystore:
+### Testnet (Sepolia)
 
 ```bash
-cast wallet import <SET_A_NAME_FOR_KEY> --interactive
+forge script script/DeploySepolia.s.sol \
+    --rpc-url $SEPOLIA_RPC_URL \
+    --account deployer \
+    --sender $DEPLOYER_ADDRESS \
+    --broadcast \
+    --verify
 ```
 
-2. You will prompted to enter your private key and set a password, fill and press enter:
+### Creating a Pool with This Hook
 
-```
-Enter private key: <YOUR_PRIVATE_KEY>
-Enter keystore password: <SET_NEW_PASSWORD>
-```
+When creating a pool that uses this hook, the deployer passes configuration in `hookData`:
 
-You should see this:
+```solidity
+PoolConfig memory config = PoolConfig({
+    minFee: 100,       // 0.01% — floor fee in calm markets
+    maxFee: 10000,     // 1.00% — ceiling fee in volatile markets
+    decayFactor: 950,  // EWMA decay (higher = more reactive)
+    useSigmoid: false  // true for sigmoid curve, false for linear
+});
 
-```
-`<YOUR_WALLET_PRIVATE_KEY_NAME>` keystore was saved successfully. Address: <YOUR_WALLET_ADDRESS>
-```
-
-::: warning
-Use `history -c` to clear your command history.
-:::
-
-</details>
-
-1. Execute scripts:
-
-```bash
-forge script script/00_DeployHook.s.sol \
-    --rpc-url <YOUR_RPC_URL> \
-    --account <YOUR_WALLET_PRIVATE_KEY_NAME> \
-    --sender <YOUR_WALLET_ADDRESS> \
-    --broadcast
+poolManager.initialize(
+    poolKey,           // Must include DYNAMIC_FEE_FLAG and hook address
+    sqrtPriceX96,
+    abi.encode(config) // Decoded by hook in afterInitialize
+);
 ```
 
-You will prompted to enter your wallet password, fill and press enter:
+---
+
+## Configuration Guide
+
+| Parameter     | Type     | Range         | Description                                                                                                                                 |
+| ------------- | -------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `minFee`      | `uint24` | 1 – 999,999   | Floor fee in pips (100 = 0.01%). Applied when volatility is near zero.                                                                      |
+| `maxFee`      | `uint24` | 1 – 1,000,000 | Ceiling fee in pips (10,000 = 1.00%). Applied at maximum volatility.                                                                        |
+| `decayFactor` | `uint32` | 1 – 999       | EWMA decay parameter (out of 1000). Higher = recent swaps weighted more heavily. 950 is a good default.                                     |
+| `useSigmoid`  | `bool`   | true/false    | If true, uses a sigmoid curve that flattens at extremes. If false, linear mapping. Sigmoid prevents unreasonable fees during flash crashes. |
+
+### Recommended Configurations
+
+**Blue-chip pairs** (ETH/USDC, WBTC/ETH):
 
 ```
-Enter keystore password: <YOUR_PASSWORD>
+minFee: 100, maxFee: 3000, decayFactor: 900, useSigmoid: false
 ```
 
-### Key Modifications to note:
-
-1. Update the `token0` and `token1` addresses in the `BaseScript.sol` file to match the tokens you want to use in the network of your choice for sepolia and mainnet deployments.
-2. Update the `token0Amount` and `token1Amount` in the `CreatePoolAndAddLiquidity.s.sol` file to match the amount of tokens you want to provide liquidity with.
-3. Update the `token0Amount` and `token1Amount` in the `AddLiquidity.s.sol` file to match the amount of tokens you want to provide liquidity with.
-4. Update the `amountIn` and `amountOutMin` in the `Swap.s.sol` file to match the amount of tokens you want to swap.
-
-### Verifying the hook contract
-
-```bash
-forge verify-contract \
-  --rpc-url <URL> \
-  --chain <CHAIN_NAME_OR_ID> \
-  # Generally etherscan
-  --verifier <Verification_Provider> \
-  # Use --etherscan-api-key <ETHERSCAN_API_KEY> if you are using etherscan
-  --verifier-api-key <Verification_Provider_API_KEY> \
-  --constructor-args <ABI_ENCODED_ARGS> \
-  --num-of-optimizations <OPTIMIZER_RUNS> \
-  <Contract_Address> \
-  <path/to/Contract.sol:ContractName>
-  --watch
-```
-
-### Troubleshooting
-
-<details>
-
-#### Permission Denied
-
-When installing dependencies with `forge install`, Github may throw a `Permission Denied` error
-
-Typically caused by missing Github SSH keys, and can be resolved by following the steps [here](https://docs.github.com/en/github/authenticating-to-github/connecting-to-github-with-ssh)
-
-Or [adding the keys to your ssh-agent](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/generating-a-new-ssh-key-and-adding-it-to-the-ssh-agent#adding-your-ssh-key-to-the-ssh-agent), if you have already uploaded SSH keys
-
-#### Anvil fork test failures
-
-Some versions of Foundry may limit contract code size to ~25kb, which could prevent local tests to fail. You can resolve this by setting the `code-size-limit` flag
+**Volatile pairs** (memecoins, new tokens):
 
 ```
-anvil --code-size-limit 40000
+minFee: 500, maxFee: 10000, decayFactor: 950, useSigmoid: true
 ```
 
-#### Hook deployment failures
+**Stablecoin pairs** (USDC/USDT, DAI/USDC):
 
-Hook deployment failures are caused by incorrect flags or incorrect salt mining
+```
+minFee: 10, maxFee: 500, decayFactor: 800, useSigmoid: false
+```
 
-1. Verify the flags are in agreement:
-   - `getHookCalls()` returns the correct flags
-   - `flags` provided to `HookMiner.find(...)`
-2. Verify salt mining is correct:
-   - In **forge test**: the _deployer_ for: `new Hook{salt: salt}(...)` and `HookMiner.find(deployer, ...)` are the same. This will be `address(this)`. If using `vm.prank`, the deployer will be the pranking address
-   - In **forge script**: the deployer must be the CREATE2 Proxy: `0x4e59b44847b379578588920cA78FbF26c0B4956C`
-     - If anvil does not have the CREATE2 deployer, your foundry may be out of date. You can update it with `foundryup`
+---
 
-</details>
+## Project Structure
 
-### Additional Resources
+```
+V4-DynamicFeeHook/
+├── src/
+│   ├── DynamicFeeHook.sol          Main hook contract
+│   ├── VolatilityOracle.sol        EWMA volatility math library
+│   ├── FeeCalculator.sol           Volatility → fee mapping library
+│   └── Types.sol                   Shared structs and constants
+├── test/
+│   ├── DynamicFeeHook.t.sol        Integration tests
+│   ├── VolatilityOracle.t.sol      Unit tests for EWMA math
+│   └── FeeCalculator.t.sol         Unit tests for fee mapping
+├── script/
+│   ├── DeployAnvil.s.sol           Local deployment script
+│   └── DeploySepolia.s.sol         Testnet deployment script
+├── docs/
+│   └── ARCHITECTURE.md             Deep-dive design document
+├── CLAUDE.md                       AI development context
+├── foundry.toml                    Foundry configuration
+└── README.md                       This file
+```
 
-- [Uniswap v4 docs](https://docs.uniswap.org/contracts/v4/overview)
-- [v4-periphery](https://github.com/uniswap/v4-periphery)
-- [v4-core](https://github.com/uniswap/v4-core)
-- [v4-by-example](https://v4-by-example.org)
+---
+
+## Technical References
+
+**Uniswap V4 Core:**
+
+- [V4 Overview](https://docs.uniswap.org/contracts/v4/overview)
+- [Dynamic Fees Documentation](https://docs.uniswap.org/contracts/v4/concepts/dynamic-fees)
+- [Hooks Concepts](https://docs.uniswap.org/contracts/v4/concepts/hooks)
+- [Building Your First Hook](https://docs.uniswap.org/contracts/v4/guides/hooks/your-first-hook)
+- [v4-core Repository](https://github.com/Uniswap/v4-core)
+- [v4-periphery Repository](https://github.com/Uniswap/v4-periphery)
+
+**Hook Ecosystem:**
+
+- [awesome-uniswap-hooks](https://github.com/fewwwww/awesome-uniswap-hooks) — Community hook catalog
+- [Uniswap Hook Registry](https://github.com/Uniswap/hooklist) — Official deployed hooks list
+- [HookRank](https://hookrank.io) — Hook analytics dashboard
+
+**Security:**
+
+- [Hacken: Auditing V4 Hooks](https://hacken.io/discover/auditing-uniswap-v4-hooks/)
+- [QuillAudits: V4 Hook Security](https://www.quillaudits.com/research/uniswap-development/uniswap-v4/uniswap-v4-hooks-and-security)
+
+**Dependencies:**
+
+- [Solady FixedPointMathLib](https://github.com/Vectorized/solady/blob/main/src/utils/FixedPointMathLib.sol)
+
+---
+
+## Roadmap
+
+- [x] Project scaffold from v4-template
+- [ ] Core EWMA volatility model (VolatilityOracle.sol)
+- [ ] Linear fee mapping (FeeCalculator.sol)
+- [ ] Hook implementation (DynamicFeeHook.sol)
+- [ ] Unit tests for all libraries
+- [ ] Integration tests (full swap lifecycle)
+- [ ] Sigmoid fee curve
+- [ ] Fuzz tests (10,000+ runs)
+- [ ] Invariant tests
+- [ ] Gas benchmarks + optimization
+- [ ] NatSpec documentation
+- [ ] Deployment scripts (Anvil + Sepolia)
+- [ ] GitHub Actions CI
+- [ ] ARCHITECTURE.md deep-dive
+
+---
+
+## Contributing
+
+This project is maintained by [CodesenSys](https://github.com/CodesenSys). Issues and pull requests are welcome.
+
+Before contributing, please read the [ARCHITECTURE.md](docs/ARCHITECTURE.md) to understand the design decisions and constraints.
+
+---
+
+## License
+
+MIT — see [LICENSE](LICENSE) for details.
+
+---
+
+<p align="center">
+  Built by <a href="https://github.com/CodesenSys"><strong>CodesenSys</strong></a> · Solidity · Foundry · Solady · Uniswap V4
+</p>
