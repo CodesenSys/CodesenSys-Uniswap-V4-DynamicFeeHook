@@ -72,24 +72,31 @@ EWMA delivers a good volatility estimate with a single storage slot read/write, 
 
 ## Architecture
 
+The project follows a layered separation of concerns — each directory has exactly one responsibility.
+
 ```
 src/
-├── DynamicFeeHook.sol      Main hook contract — inherits BaseHook
-│                            Implements beforeSwap, afterSwap, afterInitialize
-│                            Manages per-pool config and volatility state
+├── core/
+│   ├── Constants.sol        Protocol constants (DEFAULT_FEE, MAX_FEE, DECAY_PRECISION)
+│   ├── Errors.sol           Centralized custom errors
+│   └── Types.sol            Shared data structures (PoolConfig, VolatilityState)
 │
-├── VolatilityOracle.sol     Pure math library — EWMA computation
-│                            Uses Solady FixedPointMathLib for gas-efficient
-│                            fixed-point arithmetic (lnWad, mulWad)
+├── interfaces/
+│   └── IDynamicFeeHook.sol  External contract specification (setPoolConfig, getters, events)
 │
-├── FeeCalculator.sol        Pure library — maps volatility → fee
-│                            Supports linear and sigmoid curves
-│                            Output always clamped to [minFee, maxFee]
+├── libraries/
+│   ├── FeeCalculator.sol    Pure math: maps EWMA volatility → swap fee (linear + sigmoid)
+│   └── VolatilityOracle.sol Pure math: computes EWMA from sqrtPrice observations
 │
-└── Types.sol                Shared structs, constants, custom errors
-                             PoolConfig and VolatilityState packed into
-                             single storage slots for minimal gas
+└── DynamicFeeHook.sol       Concrete implementation — BaseHook + IDynamicFeeHook
 ```
+
+| Layer | Responsibility |
+|-------|---------------|
+| `core/` | Foundational primitives — constants, errors, structs. No logic. |
+| `interfaces/` | Contract specification. Defines what callers can expect. |
+| `libraries/` | Pure, stateless math. No storage access. Independently testable. |
+| `DynamicFeeHook.sol` | Wires all layers together. Handles V4 hook callbacks and storage. |
 
 ### Contract Flow
 
@@ -122,7 +129,7 @@ src/
 
 ### Storage Design
 
-All per-pool state fits in **two storage slots** — one for config (set once at pool creation) and one for volatility state (updated every swap):
+All per-pool state fits in **two storage slots** — one for config (set once) and one for volatility state (updated every swap):
 
 ```
 VolatilityState (256 bits = 1 slot):
@@ -177,23 +184,42 @@ forge test --match-contract Invariant --invariant-runs 1000
 
 ## Testing
 
-The project uses a layered testing strategy:
+Tests mirror the source layer separation — each file covers exactly one concern.
 
-| Layer           | What It Catches                                                     | Command                                   |
-| --------------- | ------------------------------------------------------------------- | ----------------------------------------- |
-| **Unit**        | Logic errors in EWMA math and fee mapping                           | `forge test --match-contract Unit`        |
-| **Integration** | Hook lifecycle bugs (init → add liquidity → swap → verify fee)      | `forge test --match-contract Integration` |
-| **Fuzz**        | Edge cases from random inputs (extreme prices, timestamps, configs) | `forge test --fuzz-runs 10000`            |
-| **Invariant**   | Property violations across state transitions (fee bounds, EWMA ≥ 0) | `forge test --match-contract Invariant`   |
+```
+test/
+├── utils/
+│   ├── BaseTest.sol              Forge test base — deploys V4 infrastructure
+│   ├── Deployers.sol             Token and pool deployment helpers
+│   └── libraries/EasyPosm.sol   Position manager calldata helpers
+│
+├── unit/
+│   ├── BaseTest.t.sol            Abstract hook test base — mines hook address, initialises pool
+│   ├── SetPoolConfig.t.sol       Config validation: happy paths, all revert conditions
+│   ├── BeforeSwap.t.sol          Fee computation: first-swap default, dynamic fee, event bounds
+│   └── AfterSwap.t.sol           EWMA state: price recording, EWMA updates, pool isolation
+│
+└── fuzz/
+    └── DynamicFeeHookFuzz.t.sol  Property tests — fee bounds, EWMA overflow, config validity
+```
 
-### Key Invariants
+### Test Counts
 
-These properties hold under all tested conditions:
+| Suite | Type | Tests |
+|-------|------|-------|
+| `SetPoolConfig` | Unit | 12 |
+| `AfterSwap` | Unit | 9 |
+| `BeforeSwap` | Unit | 4 |
+| `DynamicFeeHookFuzz` | Fuzz | 4 × 256 runs |
+
+### Key Properties
+
+These hold under all tested conditions:
 
 - Fee is always within `[poolConfig.minFee, poolConfig.maxFee]`
-- EWMA volatility is never negative
-- Per-pool state is isolated — swaps in Pool A never affect Pool B's volatility
-- Hook gas overhead stays under 25,000 gas per swap
+- EWMA is never negative and never overflows `uint96`
+- Per-pool state is isolated — swaps in Pool A never affect Pool B
+- Config is immutable after the first `setPoolConfig` call
 
 ---
 
@@ -252,21 +278,26 @@ forge script script/DeploySepolia.s.sol \
 
 ### Creating a Pool with This Hook
 
-When creating a pool that uses this hook, the deployer passes configuration in `hookData`:
+Pool creation is a two-step flow. In this version of v4-core, `afterInitialize` does not receive `hookData`, so config is registered in a separate call after initialization:
 
 ```solidity
-PoolConfig memory config = PoolConfig({
+// Step 1 — initialize the pool (DYNAMIC_FEE_FLAG required)
+PoolKey memory key = PoolKey({
+    currency0: currency0,
+    currency1: currency1,
+    fee: LPFeeLibrary.DYNAMIC_FEE_FLAG,
+    tickSpacing: 60,
+    hooks: IHooks(address(hook))
+});
+poolManager.initialize(key, sqrtPriceX96);
+
+// Step 2 — register the fee config (immutable after this call)
+hook.setPoolConfig(key, PoolConfig({
     minFee: 100,       // 0.01% — floor fee in calm markets
     maxFee: 10000,     // 1.00% — ceiling fee in volatile markets
     decayFactor: 950,  // EWMA decay (higher = more reactive)
     useSigmoid: false  // true for sigmoid curve, false for linear
-});
-
-poolManager.initialize(
-    poolKey,           // Must include DYNAMIC_FEE_FLAG and hook address
-    sqrtPriceX96,
-    abi.encode(config) // Decoded by hook in afterInitialize
-);
+}));
 ```
 
 ---
@@ -307,20 +338,33 @@ minFee: 10, maxFee: 500, decayFactor: 800, useSigmoid: false
 ```
 V4-DynamicFeeHook/
 ├── src/
-│   ├── DynamicFeeHook.sol          Main hook contract
-│   ├── VolatilityOracle.sol        EWMA volatility math library
-│   ├── FeeCalculator.sol           Volatility → fee mapping library
-│   └── Types.sol                   Shared structs and constants
+│   ├── core/
+│   │   ├── Constants.sol           Protocol constants
+│   │   ├── Errors.sol              Custom errors
+│   │   └── Types.sol               Shared structs
+│   ├── interfaces/
+│   │   └── IDynamicFeeHook.sol     External contract interface
+│   ├── libraries/
+│   │   ├── FeeCalculator.sol       Volatility → fee mapping
+│   │   └── VolatilityOracle.sol    EWMA volatility math
+│   └── DynamicFeeHook.sol          Concrete hook implementation
 ├── test/
-│   ├── DynamicFeeHook.t.sol        Integration tests
-│   ├── VolatilityOracle.t.sol      Unit tests for EWMA math
-│   └── FeeCalculator.t.sol         Unit tests for fee mapping
+│   ├── utils/
+│   │   ├── BaseTest.sol            V4 infrastructure deployer
+│   │   ├── Deployers.sol           Token helpers
+│   │   └── libraries/
+│   │       └── EasyPosm.sol        Position manager helpers
+│   ├── unit/
+│   │   ├── BaseTest.t.sol          Abstract hook test base
+│   │   ├── SetPoolConfig.t.sol     Config validation tests
+│   │   ├── BeforeSwap.t.sol        Fee computation tests
+│   │   └── AfterSwap.t.sol         EWMA state tests
+│   └── fuzz/
+│       └── DynamicFeeHookFuzz.t.sol  Property tests
 ├── script/
+│   ├── 00_DeployHook.s.sol         Hook deployment (CREATE2 + HookMiner)
 │   ├── DeployAnvil.s.sol           Local deployment script
 │   └── DeploySepolia.s.sol         Testnet deployment script
-├── docs/
-│   └── ARCHITECTURE.md             Deep-dive design document
-├── CLAUDE.md                       AI development context
 ├── foundry.toml                    Foundry configuration
 └── README.md                       This file
 ```
@@ -357,20 +401,18 @@ V4-DynamicFeeHook/
 
 ## Roadmap
 
-- [x] Project scaffold from v4-template
-- [ ] Core EWMA volatility model (VolatilityOracle.sol)
-- [ ] Linear fee mapping (FeeCalculator.sol)
-- [ ] Hook implementation (DynamicFeeHook.sol)
-- [ ] Unit tests for all libraries
-- [ ] Integration tests (full swap lifecycle)
-- [ ] Sigmoid fee curve
-- [ ] Fuzz tests (10,000+ runs)
+- [x] Project scaffold
+- [x] Layered source architecture (core / interfaces / libraries)
+- [x] EWMA volatility model (`VolatilityOracle`)
+- [x] Linear and sigmoid fee curves (`FeeCalculator`)
+- [x] Hook implementation (`DynamicFeeHook`)
+- [x] NatSpec documentation throughout
+- [x] Unit tests — `SetPoolConfig`, `BeforeSwap`, `AfterSwap`
+- [x] Fuzz tests — fee bounds, EWMA overflow, config validity
 - [ ] Invariant tests
-- [ ] Gas benchmarks + optimization
-- [ ] NatSpec documentation
+- [ ] Gas benchmarks (`forge snapshot`)
 - [ ] Deployment scripts (Anvil + Sepolia)
 - [ ] GitHub Actions CI
-- [ ] ARCHITECTURE.md deep-dive
 
 ---
 

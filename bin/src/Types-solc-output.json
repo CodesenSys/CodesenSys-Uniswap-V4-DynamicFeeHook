@@ -1,0 +1,647 @@
+{
+    "sources": {
+        "/Users/apple/work/V4-DynamicFeeHook/src/Types.sol": {
+            "ast": {
+                "absolutePath": "/Users/apple/work/V4-DynamicFeeHook/src/Types.sol",
+                "exportedSymbols": {
+                    "DECAY_PRECISION": [
+                        30
+                    ],
+                    "DEFAULT_FEE": [
+                        38
+                    ],
+                    "InvalidDecayFactor": [
+                        58
+                    ],
+                    "InvalidFeeRange": [
+                        45
+                    ],
+                    "InvalidHookData": [
+                        61
+                    ],
+                    "MAX_FEE": [
+                        34
+                    ],
+                    "MaxFeeExceeded": [
+                        50
+                    ],
+                    "MinFeeTooLow": [
+                        53
+                    ],
+                    "PoolAlreadyInitialized": [
+                        64
+                    ],
+                    "PoolConfig": [
+                        15
+                    ],
+                    "VolatilityState": [
+                        26
+                    ]
+                },
+                "id": 65,
+                "license": "MIT",
+                "nodeType": "SourceUnit",
+                "nodes": [
+                    {
+                        "id": 1,
+                        "literals": [
+                            "solidity",
+                            "^",
+                            "0.8",
+                            ".24"
+                        ],
+                        "nodeType": "PragmaDirective",
+                        "src": "32:24:0"
+                    },
+                    {
+                        "canonicalName": "PoolConfig",
+                        "documentation": {
+                            "id": 2,
+                            "nodeType": "StructuredDocumentation",
+                            "src": "2477:463:0",
+                            "text": "@notice Configuration for a pool's dynamic fee behavior.\n @dev Set once during pool initialization via hookData in afterInitialize.\n      Immutable after pool creation — different token pairs warrant different configs.\n      Fee values are in Uniswap V4 \"pips\" where:\n        1 pip     = 0.0001%\n        100 pips  = 0.01%\n        3000 pips = 0.30%\n        10000 pips = 1.00%\n        1000000 pips = 100% (max allowed by protocol)"
+                        },
+                        "id": 15,
+                        "members": [
+                            {
+                                "constant": false,
+                                "id": 5,
+                                "mutability": "mutable",
+                                "name": "minFee",
+                                "nameLocation": "3139:6:0",
+                                "nodeType": "VariableDeclaration",
+                                "scope": 15,
+                                "src": "3132:13:0",
+                                "stateVariable": false,
+                                "storageLocation": "default",
+                                "typeDescriptions": {
+                                    "typeIdentifier": "t_uint24",
+                                    "typeString": "uint24"
+                                },
+                                "typeName": {
+                                    "id": 4,
+                                    "name": "uint24",
+                                    "nodeType": "ElementaryTypeName",
+                                    "src": "3132:6:0",
+                                    "typeDescriptions": {
+                                        "typeIdentifier": "t_uint24",
+                                        "typeString": "uint24"
+                                    }
+                                },
+                                "visibility": "internal"
+                            },
+                            {
+                                "constant": false,
+                                "id": 8,
+                                "mutability": "mutable",
+                                "name": "maxFee",
+                                "nameLocation": "3320:6:0",
+                                "nodeType": "VariableDeclaration",
+                                "scope": 15,
+                                "src": "3313:13:0",
+                                "stateVariable": false,
+                                "storageLocation": "default",
+                                "typeDescriptions": {
+                                    "typeIdentifier": "t_uint24",
+                                    "typeString": "uint24"
+                                },
+                                "typeName": {
+                                    "id": 7,
+                                    "name": "uint24",
+                                    "nodeType": "ElementaryTypeName",
+                                    "src": "3313:6:0",
+                                    "typeDescriptions": {
+                                        "typeIdentifier": "t_uint24",
+                                        "typeString": "uint24"
+                                    }
+                                },
+                                "visibility": "internal"
+                            },
+                            {
+                                "constant": false,
+                                "id": 11,
+                                "mutability": "mutable",
+                                "name": "decayFactor",
+                                "nameLocation": "3863:11:0",
+                                "nodeType": "VariableDeclaration",
+                                "scope": 15,
+                                "src": "3856:18:0",
+                                "stateVariable": false,
+                                "storageLocation": "default",
+                                "typeDescriptions": {
+                                    "typeIdentifier": "t_uint32",
+                                    "typeString": "uint32"
+                                },
+                                "typeName": {
+                                    "id": 10,
+                                    "name": "uint32",
+                                    "nodeType": "ElementaryTypeName",
+                                    "src": "3856:6:0",
+                                    "typeDescriptions": {
+                                        "typeIdentifier": "t_uint32",
+                                        "typeString": "uint32"
+                                    }
+                                },
+                                "visibility": "internal"
+                            },
+                            {
+                                "constant": false,
+                                "id": 14,
+                                "mutability": "mutable",
+                                "name": "useSigmoid",
+                                "nameLocation": "4182:10:0",
+                                "nodeType": "VariableDeclaration",
+                                "scope": 15,
+                                "src": "4177:15:0",
+                                "stateVariable": false,
+                                "storageLocation": "default",
+                                "typeDescriptions": {
+                                    "typeIdentifier": "t_bool",
+                                    "typeString": "bool"
+                                },
+                                "typeName": {
+                                    "id": 13,
+                                    "name": "bool",
+                                    "nodeType": "ElementaryTypeName",
+                                    "src": "4177:4:0",
+                                    "typeDescriptions": {
+                                        "typeIdentifier": "t_bool",
+                                        "typeString": "bool"
+                                    }
+                                },
+                                "visibility": "internal"
+                            }
+                        ],
+                        "name": "PoolConfig",
+                        "nameLocation": "2947:10:0",
+                        "nodeType": "StructDefinition",
+                        "scope": 65,
+                        "src": "2940:1255:0",
+                        "visibility": "public"
+                    },
+                    {
+                        "canonicalName": "VolatilityState",
+                        "documentation": {
+                            "id": 16,
+                            "nodeType": "StructuredDocumentation",
+                            "src": "4197:404:0",
+                            "text": "@notice Per-pool volatility tracking state, updated on every swap.\n @dev Packed into exactly 256 bits (one storage slot):\n      ewmaVolatility (96 bits) + lastSqrtPriceX96 (128 bits) + lastTimestamp (32 bits) = 256 bits\n      This struct is stored as a single bytes32 in the volatilityStates mapping.\n      We pack/unpack manually using bitwise operations for maximum gas efficiency."
+                        },
+                        "id": 26,
+                        "members": [
+                            {
+                                "constant": false,
+                                "id": 19,
+                                "mutability": "mutable",
+                                "name": "ewmaVolatility",
+                                "nameLocation": "4961:14:0",
+                                "nodeType": "VariableDeclaration",
+                                "scope": 26,
+                                "src": "4954:21:0",
+                                "stateVariable": false,
+                                "storageLocation": "default",
+                                "typeDescriptions": {
+                                    "typeIdentifier": "t_uint96",
+                                    "typeString": "uint96"
+                                },
+                                "typeName": {
+                                    "id": 18,
+                                    "name": "uint96",
+                                    "nodeType": "ElementaryTypeName",
+                                    "src": "4954:6:0",
+                                    "typeDescriptions": {
+                                        "typeIdentifier": "t_uint96",
+                                        "typeString": "uint96"
+                                    }
+                                },
+                                "visibility": "internal"
+                            },
+                            {
+                                "constant": false,
+                                "id": 22,
+                                "mutability": "mutable",
+                                "name": "lastSqrtPriceX96",
+                                "nameLocation": "5415:16:0",
+                                "nodeType": "VariableDeclaration",
+                                "scope": 26,
+                                "src": "5407:24:0",
+                                "stateVariable": false,
+                                "storageLocation": "default",
+                                "typeDescriptions": {
+                                    "typeIdentifier": "t_uint128",
+                                    "typeString": "uint128"
+                                },
+                                "typeName": {
+                                    "id": 21,
+                                    "name": "uint128",
+                                    "nodeType": "ElementaryTypeName",
+                                    "src": "5407:7:0",
+                                    "typeDescriptions": {
+                                        "typeIdentifier": "t_uint128",
+                                        "typeString": "uint128"
+                                    }
+                                },
+                                "visibility": "internal"
+                            },
+                            {
+                                "constant": false,
+                                "id": 25,
+                                "mutability": "mutable",
+                                "name": "lastTimestamp",
+                                "nameLocation": "5690:13:0",
+                                "nodeType": "VariableDeclaration",
+                                "scope": 26,
+                                "src": "5683:20:0",
+                                "stateVariable": false,
+                                "storageLocation": "default",
+                                "typeDescriptions": {
+                                    "typeIdentifier": "t_uint32",
+                                    "typeString": "uint32"
+                                },
+                                "typeName": {
+                                    "id": 24,
+                                    "name": "uint32",
+                                    "nodeType": "ElementaryTypeName",
+                                    "src": "5683:6:0",
+                                    "typeDescriptions": {
+                                        "typeIdentifier": "t_uint32",
+                                        "typeString": "uint32"
+                                    }
+                                },
+                                "visibility": "internal"
+                            }
+                        ],
+                        "name": "VolatilityState",
+                        "nameLocation": "4608:15:0",
+                        "nodeType": "StructDefinition",
+                        "scope": 65,
+                        "src": "4601:1105:0",
+                        "visibility": "public"
+                    },
+                    {
+                        "constant": true,
+                        "id": 30,
+                        "mutability": "constant",
+                        "name": "DECAY_PRECISION",
+                        "nameLocation": "6451:15:0",
+                        "nodeType": "VariableDeclaration",
+                        "scope": 65,
+                        "src": "6435:38:0",
+                        "stateVariable": false,
+                        "storageLocation": "default",
+                        "typeDescriptions": {
+                            "typeIdentifier": "t_uint32",
+                            "typeString": "uint32"
+                        },
+                        "typeName": {
+                            "id": 28,
+                            "name": "uint32",
+                            "nodeType": "ElementaryTypeName",
+                            "src": "6435:6:0",
+                            "typeDescriptions": {
+                                "typeIdentifier": "t_uint32",
+                                "typeString": "uint32"
+                            }
+                        },
+                        "value": {
+                            "hexValue": "31303030",
+                            "id": 29,
+                            "isConstant": false,
+                            "isLValue": false,
+                            "isPure": true,
+                            "kind": "number",
+                            "lValueRequested": false,
+                            "nodeType": "Literal",
+                            "src": "6469:4:0",
+                            "typeDescriptions": {
+                                "typeIdentifier": "t_rational_1000_by_1",
+                                "typeString": "int_const 1000"
+                            },
+                            "value": "1000"
+                        },
+                        "visibility": "internal"
+                    },
+                    {
+                        "constant": true,
+                        "id": 34,
+                        "mutability": "constant",
+                        "name": "MAX_FEE",
+                        "nameLocation": "6642:7:0",
+                        "nodeType": "VariableDeclaration",
+                        "scope": 65,
+                        "src": "6626:35:0",
+                        "stateVariable": false,
+                        "storageLocation": "default",
+                        "typeDescriptions": {
+                            "typeIdentifier": "t_uint24",
+                            "typeString": "uint24"
+                        },
+                        "typeName": {
+                            "id": 32,
+                            "name": "uint24",
+                            "nodeType": "ElementaryTypeName",
+                            "src": "6626:6:0",
+                            "typeDescriptions": {
+                                "typeIdentifier": "t_uint24",
+                                "typeString": "uint24"
+                            }
+                        },
+                        "value": {
+                            "hexValue": "315f3030305f303030",
+                            "id": 33,
+                            "isConstant": false,
+                            "isLValue": false,
+                            "isPure": true,
+                            "kind": "number",
+                            "lValueRequested": false,
+                            "nodeType": "Literal",
+                            "src": "6652:9:0",
+                            "typeDescriptions": {
+                                "typeIdentifier": "t_rational_1000000_by_1",
+                                "typeString": "int_const 1000000"
+                            },
+                            "value": "1_000_000"
+                        },
+                        "visibility": "internal"
+                    },
+                    {
+                        "constant": true,
+                        "id": 38,
+                        "mutability": "constant",
+                        "name": "DEFAULT_FEE",
+                        "nameLocation": "6920:11:0",
+                        "nodeType": "VariableDeclaration",
+                        "scope": 65,
+                        "src": "6904:34:0",
+                        "stateVariable": false,
+                        "storageLocation": "default",
+                        "typeDescriptions": {
+                            "typeIdentifier": "t_uint24",
+                            "typeString": "uint24"
+                        },
+                        "typeName": {
+                            "id": 36,
+                            "name": "uint24",
+                            "nodeType": "ElementaryTypeName",
+                            "src": "6904:6:0",
+                            "typeDescriptions": {
+                                "typeIdentifier": "t_uint24",
+                                "typeString": "uint24"
+                            }
+                        },
+                        "value": {
+                            "hexValue": "33303030",
+                            "id": 37,
+                            "isConstant": false,
+                            "isLValue": false,
+                            "isPure": true,
+                            "kind": "number",
+                            "lValueRequested": false,
+                            "nodeType": "Literal",
+                            "src": "6934:4:0",
+                            "typeDescriptions": {
+                                "typeIdentifier": "t_rational_3000_by_1",
+                                "typeString": "int_const 3000"
+                            },
+                            "value": "3000"
+                        },
+                        "visibility": "internal"
+                    },
+                    {
+                        "documentation": {
+                            "id": 39,
+                            "nodeType": "StructuredDocumentation",
+                            "src": "7461:145:0",
+                            "text": "@notice Thrown when PoolConfig has minFee >= maxFee.\n @param minFee The provided minimum fee.\n @param maxFee The provided maximum fee."
+                        },
+                        "errorSelector": "186bcbd5",
+                        "id": 45,
+                        "name": "InvalidFeeRange",
+                        "nameLocation": "7612:15:0",
+                        "nodeType": "ErrorDefinition",
+                        "parameters": {
+                            "id": 44,
+                            "nodeType": "ParameterList",
+                            "parameters": [
+                                {
+                                    "constant": false,
+                                    "id": 41,
+                                    "mutability": "mutable",
+                                    "name": "minFee",
+                                    "nameLocation": "7635:6:0",
+                                    "nodeType": "VariableDeclaration",
+                                    "scope": 45,
+                                    "src": "7628:13:0",
+                                    "stateVariable": false,
+                                    "storageLocation": "default",
+                                    "typeDescriptions": {
+                                        "typeIdentifier": "t_uint24",
+                                        "typeString": "uint24"
+                                    },
+                                    "typeName": {
+                                        "id": 40,
+                                        "name": "uint24",
+                                        "nodeType": "ElementaryTypeName",
+                                        "src": "7628:6:0",
+                                        "typeDescriptions": {
+                                            "typeIdentifier": "t_uint24",
+                                            "typeString": "uint24"
+                                        }
+                                    },
+                                    "visibility": "internal"
+                                },
+                                {
+                                    "constant": false,
+                                    "id": 43,
+                                    "mutability": "mutable",
+                                    "name": "maxFee",
+                                    "nameLocation": "7650:6:0",
+                                    "nodeType": "VariableDeclaration",
+                                    "scope": 45,
+                                    "src": "7643:13:0",
+                                    "stateVariable": false,
+                                    "storageLocation": "default",
+                                    "typeDescriptions": {
+                                        "typeIdentifier": "t_uint24",
+                                        "typeString": "uint24"
+                                    },
+                                    "typeName": {
+                                        "id": 42,
+                                        "name": "uint24",
+                                        "nodeType": "ElementaryTypeName",
+                                        "src": "7643:6:0",
+                                        "typeDescriptions": {
+                                            "typeIdentifier": "t_uint24",
+                                            "typeString": "uint24"
+                                        }
+                                    },
+                                    "visibility": "internal"
+                                }
+                            ],
+                            "src": "7627:30:0"
+                        },
+                        "src": "7606:52:0"
+                    },
+                    {
+                        "documentation": {
+                            "id": 46,
+                            "nodeType": "StructuredDocumentation",
+                            "src": "7660:116:0",
+                            "text": "@notice Thrown when PoolConfig.maxFee exceeds the protocol maximum.\n @param maxFee The provided maximum fee."
+                        },
+                        "errorSelector": "dcf772e0",
+                        "id": 50,
+                        "name": "MaxFeeExceeded",
+                        "nameLocation": "7782:14:0",
+                        "nodeType": "ErrorDefinition",
+                        "parameters": {
+                            "id": 49,
+                            "nodeType": "ParameterList",
+                            "parameters": [
+                                {
+                                    "constant": false,
+                                    "id": 48,
+                                    "mutability": "mutable",
+                                    "name": "maxFee",
+                                    "nameLocation": "7804:6:0",
+                                    "nodeType": "VariableDeclaration",
+                                    "scope": 50,
+                                    "src": "7797:13:0",
+                                    "stateVariable": false,
+                                    "storageLocation": "default",
+                                    "typeDescriptions": {
+                                        "typeIdentifier": "t_uint24",
+                                        "typeString": "uint24"
+                                    },
+                                    "typeName": {
+                                        "id": 47,
+                                        "name": "uint24",
+                                        "nodeType": "ElementaryTypeName",
+                                        "src": "7797:6:0",
+                                        "typeDescriptions": {
+                                            "typeIdentifier": "t_uint24",
+                                            "typeString": "uint24"
+                                        }
+                                    },
+                                    "visibility": "internal"
+                                }
+                            ],
+                            "src": "7796:15:0"
+                        },
+                        "src": "7776:36:0"
+                    },
+                    {
+                        "documentation": {
+                            "id": 51,
+                            "nodeType": "StructuredDocumentation",
+                            "src": "7814:51:0",
+                            "text": "@notice Thrown when PoolConfig.minFee is zero."
+                        },
+                        "errorSelector": "2aea501c",
+                        "id": 53,
+                        "name": "MinFeeTooLow",
+                        "nameLocation": "7871:12:0",
+                        "nodeType": "ErrorDefinition",
+                        "parameters": {
+                            "id": 52,
+                            "nodeType": "ParameterList",
+                            "parameters": [],
+                            "src": "7883:2:0"
+                        },
+                        "src": "7865:21:0"
+                    },
+                    {
+                        "documentation": {
+                            "id": 54,
+                            "nodeType": "StructuredDocumentation",
+                            "src": "7888:134:0",
+                            "text": "@notice Thrown when PoolConfig.decayFactor is outside the valid range [1, 999].\n @param decayFactor The provided decay factor."
+                        },
+                        "errorSelector": "5ba3909b",
+                        "id": 58,
+                        "name": "InvalidDecayFactor",
+                        "nameLocation": "8028:18:0",
+                        "nodeType": "ErrorDefinition",
+                        "parameters": {
+                            "id": 57,
+                            "nodeType": "ParameterList",
+                            "parameters": [
+                                {
+                                    "constant": false,
+                                    "id": 56,
+                                    "mutability": "mutable",
+                                    "name": "decayFactor",
+                                    "nameLocation": "8054:11:0",
+                                    "nodeType": "VariableDeclaration",
+                                    "scope": 58,
+                                    "src": "8047:18:0",
+                                    "stateVariable": false,
+                                    "storageLocation": "default",
+                                    "typeDescriptions": {
+                                        "typeIdentifier": "t_uint32",
+                                        "typeString": "uint32"
+                                    },
+                                    "typeName": {
+                                        "id": 55,
+                                        "name": "uint32",
+                                        "nodeType": "ElementaryTypeName",
+                                        "src": "8047:6:0",
+                                        "typeDescriptions": {
+                                            "typeIdentifier": "t_uint32",
+                                            "typeString": "uint32"
+                                        }
+                                    },
+                                    "visibility": "internal"
+                                }
+                            ],
+                            "src": "8046:20:0"
+                        },
+                        "src": "8022:45:0"
+                    },
+                    {
+                        "documentation": {
+                            "id": 59,
+                            "nodeType": "StructuredDocumentation",
+                            "src": "8069:86:0",
+                            "text": "@notice Thrown when hookData passed during pool initialization cannot be decoded."
+                        },
+                        "errorSelector": "d59b569a",
+                        "id": 61,
+                        "name": "InvalidHookData",
+                        "nameLocation": "8161:15:0",
+                        "nodeType": "ErrorDefinition",
+                        "parameters": {
+                            "id": 60,
+                            "nodeType": "ParameterList",
+                            "parameters": [],
+                            "src": "8176:2:0"
+                        },
+                        "src": "8155:24:0"
+                    },
+                    {
+                        "documentation": {
+                            "id": 62,
+                            "nodeType": "StructuredDocumentation",
+                            "src": "8181:153:0",
+                            "text": "@notice Thrown when a pool has already been initialized with this hook.\n @dev Prevents config overwrite. Config is immutable after pool creation."
+                        },
+                        "errorSelector": "7983c051",
+                        "id": 64,
+                        "name": "PoolAlreadyInitialized",
+                        "nameLocation": "8340:22:0",
+                        "nodeType": "ErrorDefinition",
+                        "parameters": {
+                            "id": 63,
+                            "nodeType": "ParameterList",
+                            "parameters": [],
+                            "src": "8362:2:0"
+                        },
+                        "src": "8334:31:0"
+                    }
+                ],
+                "src": "32:8334:0"
+            },
+            "id": 0
+        }
+    }
+}
