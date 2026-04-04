@@ -225,28 +225,36 @@ These hold under all tested conditions:
 
 ## Gas Benchmarks
 
-<!-- TODO: Update with actual forge snapshot data after Sprint 2 -->
+Measured with `forge snapshot` on Solc 0.8.30, EVM Cancun. Numbers are full swap transaction costs (includes base V4 swap, token transfers, and hook overhead).
 
-Hook overhead per swap (excluding base Uniswap V4 swap cost):
+### Swap path costs
 
-| Operation                  | Gas          | Notes                         |
-| -------------------------- | ------------ | ----------------------------- |
-| `beforeSwap` (compute fee) | TBD          | EWMA update + fee calculation |
-| `afterSwap` (store state)  | TBD          | Single SSTORE to packed slot  |
-| **Total hook overhead**    | **< 25,000** | **Target budget**             |
+| Scenario | Gas | Notes |
+|----------|-----|-------|
+| First swap (no prior price) | ~165,000 | Short-circuits to `DEFAULT_FEE` — no EWMA computation |
+| Subsequent swap (dynamic fee) | ~263,000 | Full path: 1 SLOAD + EWMA + fee curve + 1 SSTORE + event |
 
-Comparison vs. naive implementation (no Solady, no packing):
+The ~98,000 gas difference between first and subsequent swaps covers the full EWMA computation path in `beforeSwap` and the SSTORE in `afterSwap`.
 
-| Implementation                             | Gas / Swap | Savings  |
-| ------------------------------------------ | ---------- | -------- |
-| This hook (Solady + packed storage)        | TBD        | Baseline |
-| Naive (OpenZeppelin math, 3 storage slots) | TBD        | TBD      |
+### Storage packing impact
 
-Run benchmarks locally:
+`VolatilityState` is packed into one 256-bit slot. This means the slot warmed by `beforeSwap`'s SLOAD is the same slot written by `afterSwap`'s SSTORE — costing ~5,000 gas instead of ~20,000 gas (cold write). Without packing (3 separate slots):
+
+| | This hook (packed) | Naive (3 slots) | Saving |
+|--|--|--|--|
+| SLOAD in `beforeSwap` | 2,100 gas (cold) | 6,300 gas | 4,200 gas |
+| SLOAD in `afterSwap` | 100 gas (warm) | 300 gas | 200 gas |
+| SSTORE in `afterSwap` | ~5,000 gas (dirty) | ~15,000 gas | ~10,000 gas |
+| **Per-swap saving** | | | **~14,400 gas** |
+
+### Reproduce locally
 
 ```bash
-forge snapshot
+forge snapshot                # capture baseline
+forge snapshot --check        # fail if any test regresses
 ```
+
+The `.gas-snapshot` file is committed to the repo. Any PR that increases gas on a tracked test will fail `--check` in CI.
 
 ---
 

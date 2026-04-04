@@ -82,7 +82,12 @@ contract Handler is CommonBase, StdCheats, StdUtils {
     // ─────────────────────────────────────────────────────────────────────────
 
     /// @notice Registers a pool and snapshots its config as ghost state.
+    /// @dev Only the invariant test contract (actor) may call this.
+    ///      The fuzzer calls handler functions from arbitrary senders — this guard
+    ///      prevents it from injecting arbitrary ghost state even when targetSelector
+    ///      does not fully restrict the selector list.
     function registerPool(PoolKey calldata key, PoolConfig calldata config) external {
+        if (msg.sender != actor) return;
         _pools.push(key);
         _ghostConfig[key.toId()] = config;
     }
