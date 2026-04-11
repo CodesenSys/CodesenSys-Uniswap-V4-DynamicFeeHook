@@ -89,7 +89,7 @@ contract DynamicFeeHook is BaseHook, IDynamicFeeHook {
     ///      If they don't match, the PoolManager will either not call the hooks
     ///      or revert during pool initialization.
     ///
-    ///      We use:
+    ///      we use:
     ///        - afterInitialize: to store PoolConfig from hookData
     ///        - beforeSwap: to compute and return the dynamic fee
     ///        - afterSwap: to update EWMA volatility state with the new price
