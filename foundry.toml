@@ -9,6 +9,7 @@ solc_version = "0.8.30"
 src = "src"
 via_ir = false
 
+
 [invariant]
 runs = 64
 depth = 16
@@ -20,9 +21,12 @@ runs = 256
 exclude_lints = ["screaming-snake-case-immutable", "screaming-snake-case-const"]
 lint_on_build = false
 
-remappings = [
-    "v4-core/=lib/v4-core/",
-    "v4-periphery/=lib/v4-periphery/",
-    "forge-std/=lib/forge-std/src/",
-    "solady/=lib/solady/src/",
-]
+[profile.ci]
+fuzz = { runs = 10_000 }
+invariant = { runs = 256, depth = 512 }
+
+[rpc_endpoints]
+sepolia = "${SEPOLIA_RPC_URL}"
+
+[etherscan]
+sepolia = { key = "${ETHERSCAN_API_KEY}" }

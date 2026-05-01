@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
+import {console2} from "forge-std/Script.sol";
 import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
 import {HookMiner} from "@uniswap/v4-periphery/src/utils/HookMiner.sol";
 import {BaseScript} from "./base/BaseScript.sol";
@@ -22,11 +23,15 @@ contract DeployHookScript is BaseScript {
             abi.encode(address(poolManager))
         );
 
+        console2.log("Mined hook address:", hookAddress);
+        console2.log("Salt:", vm.toString(salt));
+
         // Deploy the hook using CREATE2
         vm.startBroadcast();
         DynamicFeeHook hook = new DynamicFeeHook{salt: salt}(poolManager);
         vm.stopBroadcast();
 
         require(address(hook) == hookAddress, "DeployHookScript: Hook Address Mismatch");
+        console2.log("Hook deployed at:", address(hook));
     }
 }

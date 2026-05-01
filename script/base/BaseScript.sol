@@ -22,9 +22,9 @@ contract BaseScript is Script, Deployers {
     /////////////////////////////////////
     // --- Configure These ---
     /////////////////////////////////////
-    IERC20 internal constant token0 = IERC20(0x0165878A594ca255338adfa4d48449f69242Eb8F);
-    IERC20 internal constant token1 = IERC20(0xa513E6E4b8f2a923D98304ec87F64353C4D5C853);
-    IHooks constant hookContract = IHooks(address(0));
+    IERC20 internal constant token0 = IERC20(0x298CCf8952abbc1aAd356D3C38f4ed9b373fdA70);
+    IERC20 internal constant token1 = IERC20(0xc76a7B0C4E362be07046Af9Eda7CEBFbe1647027);
+    IHooks constant hookContract = IHooks(0x74Aeaf301c0fdaf0CD0aA101BB350C597c31D0C0);
     /////////////////////////////////////
 
     Currency immutable currency0;

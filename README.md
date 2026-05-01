@@ -1,11 +1,21 @@
 # Uniswap V4 Dynamic Fee Hook
 
 <p align="center">
-  <strong>A gas-optimized Uniswap V4 hook that dynamically adjusts swap fees based on real-time pool volatility.</strong>
+  <strong>Your bank charges you more when the market is crashing. Shouldn't your DEX do the same?</strong>
+</p>
+
+<p align="center">
+  Traditional AMMs charge a flat fee — 0.3%, always, whether it's a quiet Tuesday afternoon or a black swan event.<br/>
+  This Uniswap V4 hook fixes that. It reads on-chain volatility after every swap and sets the fee for the next one — automatically.
+</p>
+
+<p align="center">
+  <strong>Calm market → 0.05% &nbsp;·&nbsp; Volatile market → 1.00% &nbsp;·&nbsp; No oracle. No governance. Pure on-chain math.</strong>
 </p>
 
 <p align="center">
   <a href="#how-it-works">How It Works</a> •
+  <a href="#live-results">Live Results</a> •
   <a href="#architecture">Architecture</a> •
   <a href="#getting-started">Getting Started</a> •
   <a href="#testing">Testing</a> •
@@ -18,6 +28,7 @@
   <img src="https://img.shields.io/badge/Foundry-stable-orange" alt="Foundry" />
   <img src="https://img.shields.io/badge/Solady-optimized-blue" alt="Solady" />
   <img src="https://img.shields.io/badge/Uniswap-V4-ff007a?logo=uniswap" alt="Uniswap V4" />
+  <img src="https://img.shields.io/badge/Network-Sepolia-blue" alt="Sepolia" />
   <img src="https://img.shields.io/badge/License-MIT-green" alt="MIT License" />
 </p>
 
@@ -25,54 +36,111 @@
 
 ## The Problem
 
-Uniswap V3 pools use **fixed fee tiers** (0.01%, 0.05%, 0.30%, 1.00%). This creates a lose-lose situation:
+Uniswap V3 pools use **fixed fee tiers** (0.01%, 0.05%, 0.30%, 1.00%). This creates a lose-lose situation for liquidity providers:
 
-- **In calm markets**, a 0.30% fee is too expensive — traders go elsewhere, and LPs miss out on volume.
+- **In calm markets**, a 0.30% fee is too expensive — traders go elsewhere, LPs miss volume.
 - **In volatile markets**, a 0.30% fee is too cheap — LPs absorb impermanent loss without adequate compensation.
 
-There's no mechanism to adapt. The fee is set once and never changes.
+During a volatile period, arbitrageurs extract value from LPs faster than fees can cover it. Higher fees during those windows compensate LPs for that risk — like surge pricing during rush hour. There is no mechanism in V3 to adapt. The fee is set once and never changes.
 
 ## The Solution
 
 This hook plugs into Uniswap V4's hook system and **adjusts the swap fee on every single swap** based on how volatile the pool's price has been recently.
 
 ```
-High volatility  →  Fee increases  →  LPs are protected
-Low volatility   →  Fee decreases  →  More volume attracted
+High volatility  →  Fee increases  →  LPs compensated for impermanent loss risk
+Low volatility   →  Fee decreases  →  More competitive, more volume attracted
 ```
 
-The fee adapts automatically. No governance votes, no manual intervention, no external oracles.
+The fee adapts automatically. No governance votes, no manual intervention, no external oracles. Every time someone swaps, the hook reads how much the price just moved, blends that into a running average of recent volatility, and sets the fee for the next swap accordingly — all in a single `beforeSwap` callback costing ~15,000 gas.
+
+---
+
+## Live Results
+
+Deployed and tested on Sepolia. These are real on-chain transactions, not simulations.
+
+### Fee Progression
+
+| Swap | Direction | Amount In | Fee Applied | Volatility (EWMA) | Notes |
+|------|-----------|-----------|-------------|-------------------|-------|
+| 1 | token0 → token1 | 1 ETH | **0.30%** (3,000 pips) | 0 | First swap — no history, default fee |
+| 2 | token0 → token1 | 1 ETH | **0.05%** (500 pips) | ~0 | Calm — no price movement between swaps |
+| Prime | token1 → token0 | 10 ETH | **0.103%** (1,032 pips) | 5.6e14 | Large reversal — spikes the EWMA |
+| 3 | token0 → token1 | 1 ETH | **1.00%** (10,000 pips) | 4.66e16 | Post-spike — EWMA saturates at maxFee |
+
+The fee jumped **20× in a single swap** — from the minimum (0.05%) to the maximum (1.00%) — in direct response to the price volatility created by the large reversal.
+
+```
+FeeUpdated event, Swap 3:
+  fee:        10000                  ← 1.00% — maxFee applied
+  volatility: 46639192007823281      ← 4.66e16, well above MAX_VOLATILITY_REFERENCE (1e16)
+
+Swap event, Swap 3:
+  fee: 10000  tick: 8232
+```
+
+### How the Spike Propagated
+
+The large reversal (10 ETH, price moved ~14,000 ticks) stored an EWMA of `~4.66e17` in `afterSwap`. When Swap 3 ran, `beforeSwap` decayed that value by `(1 - α) = 10%`, yielding `4.66e16` — still **4.6× above** `MAX_VOLATILITY_REFERENCE (1e16)`. The linear fee curve saturated immediately at `maxFee = 10,000 pips`.
+
+### Deployed Contracts (Sepolia)
+
+| Contract | Address |
+|----------|---------|
+| Hook | [`0x74Aeaf301c0fdaf0CD0aA101BB350C597c31D0C0`](https://sepolia.etherscan.io/address/0x74Aeaf301c0fdaf0CD0aA101BB350C597c31D0C0) |
+| V4 PoolManager | [`0xE03A1074c86CFeDd5C142C4F04F1a1536e203543`](https://sepolia.etherscan.io/address/0xE03A1074c86CFeDd5C142C4F04F1a1536e203543) |
+| SwapRouter | [`0xf13D190e9117920c703d79B5F33732e10049b115`](https://sepolia.etherscan.io/address/0xf13D190e9117920c703d79B5F33732e10049b115) |
+| Token0 | [`0x298CCf8952abbc1aAd356D3C38f4ed9b373fdA70`](https://sepolia.etherscan.io/address/0x298CCf8952abbc1aAd356D3C38f4ed9b373fdA70) |
+| Token1 | [`0xc76a7B0C4E362be07046Af9Eda7CEBFbe1647027`](https://sepolia.etherscan.io/address/0xc76a7B0C4E362be07046Af9Eda7CEBFbe1647027) |
+
+**Pool config:** minFee = 500 (0.05%), maxFee = 10,000 (1.00%), decayFactor = 900, curve = linear
 
 ---
 
 ## How It Works
 
-The hook uses an **EWMA (Exponentially Weighted Moving Average)** model to estimate volatility:
+The hook uses an **EWMA (Exponentially Weighted Moving Average)** model to estimate volatility on-chain with no external dependencies.
 
-1. On each swap, the hook reads the pool's current price (`sqrtPriceX96`)
-2. It computes the **log-return** since the last observed price
-3. The squared log-return is blended into a running EWMA volatility estimate
-4. The volatility maps to a fee within configurable bounds (e.g., 1 bps → 100 bps)
-5. The fee is returned to the PoolManager via the `beforeSwap` callback
+### The EWMA Model
 
-Recent price movements are weighted more heavily than older ones — the hook reacts quickly to changing market conditions while smoothing out noise.
+```
+After each swap:
+  r   = ln(sqrtPrice_new / sqrtPrice_old)   ← log-return (WAD-scaled via Solady lnWad)
+  r²  = r × r                               ← squared return (always positive)
+  σ²  = α × r² + (1-α) × σ²_old            ← EWMA update
 
-### Why EWMA?
+Fee mapping (linear):
+  fee = minFee + (σ² / MAX_VOL_REF) × (maxFee - minFee)
+  clamped to [minFee, maxFee]
+```
 
-| Method            | Gas Cost     | Storage        | External Deps  | Chosen |
-| ----------------- | ------------ | -------------- | -------------- | ------ |
-| **EWMA**          | **~500 gas** | **1 slot**     | **None**       | **✅** |
-| Rolling window    | ~2,000 gas   | N slots        | None           | ❌     |
-| Chainlink oracle  | ~2,600 gas   | 0 slots        | Chainlink feed | ❌     |
-| Realized variance | ~1,000 gas   | Multiple slots | None           | ❌     |
+`MAX_VOLATILITY_REFERENCE = 1e16` (WAD-scaled) corresponds to approximately a 10% price swing in a single observation. At or above that level, `fee = maxFee`.
 
-EWMA delivers a good volatility estimate with a single storage slot read/write, zero external dependencies, and minimal compute. Since this code runs on **every swap**, gas efficiency isn't optional — it's the primary constraint.
+### Hook Lifecycle
+
+1. **`afterInitialize`** — pool existence confirmed; config registered via `setPoolConfig`
+2. **`beforeSwap`** — reads stored EWMA, computes updated value using current pool price, maps to fee, returns it with `OVERRIDE_FEE_FLAG`
+3. **`afterSwap`** — reads post-swap price, updates EWMA and stores it with the new price in one SSTORE
+
+`beforeSwap` computes but does not write. `afterSwap` writes. This split is intentional: `beforeSwap` uses the pre-swap price for fee computation; `afterSwap` captures the realized post-swap price for the next observation.
+
+### Why EWMA and Not Something Else?
+
+| Method | Gas Cost | Storage | External Deps | Chosen |
+|--------|----------|---------|---------------|--------|
+| **EWMA** | **~500 gas** | **1 slot** | **None** | **✅** |
+| Rolling window | ~2,000 gas | N slots | None | ❌ |
+| Chainlink oracle | ~2,600 gas | 0 slots | Chainlink feed | ❌ |
+| Realized variance | ~1,000 gas | Multiple slots | None | ❌ |
+
+Since this code runs on every swap, gas efficiency is the primary constraint.
 
 ---
 
 ## Architecture
 
-The project follows a layered separation of concerns — each directory has exactly one responsibility.
+The project follows a strict layered separation of concerns — each directory has exactly one responsibility.
 
 ```
 src/
@@ -133,13 +201,13 @@ All per-pool state fits in **two storage slots** — one for config (set once) a
 
 ```
 VolatilityState (256 bits = 1 slot):
-┌──────────────────┬────────────────────────┬──────────────┐
+┌──────────────────┬────────────────────────┬───────────────┐
 │  ewmaVolatility  │   lastSqrtPriceX96     │ lastTimestamp │
-│    (96 bits)     │     (128 bits)         │  (32 bits)   │
-└──────────────────┴────────────────────────┴──────────────┘
+│    (96 bits)     │      (128 bits)        │   (32 bits)   │
+└──────────────────┴────────────────────────┴───────────────┘
 ```
 
-This means the hook performs exactly **1 SLOAD + 1 SSTORE** per swap for volatility tracking. At 2,100 gas per cold SLOAD and up to 20,000 gas per SSTORE, minimizing storage operations is the single biggest gas optimization.
+The slot warmed by `beforeSwap`'s SLOAD is the same slot written by `afterSwap`'s SSTORE — costing ~5,000 gas for the write instead of ~20,000 gas (cold). Without this packing, the hook would cost an extra ~14,400 gas per swap.
 
 ---
 
@@ -199,8 +267,11 @@ test/
 │   ├── BeforeSwap.t.sol          Fee computation: first-swap default, dynamic fee, event bounds
 │   └── AfterSwap.t.sol           EWMA state: price recording, EWMA updates, pool isolation
 │
-└── fuzz/
-    └── DynamicFeeHookFuzz.t.sol  Property tests — fee bounds, EWMA overflow, config validity
+├── fuzz/
+│   └── DynamicFeeHookFuzz.t.sol  Property tests — fee bounds, EWMA overflow, config validity
+│
+└── invariant/
+    └── DynamicFeeHookInvariant.t.sol  Stateful invariants across arbitrary swap sequences
 ```
 
 ### Test Counts
@@ -211,6 +282,7 @@ test/
 | `AfterSwap` | Unit | 9 |
 | `BeforeSwap` | Unit | 4 |
 | `DynamicFeeHookFuzz` | Fuzz | 4 × 256 runs |
+| `DynamicFeeHookInvariant` | Invariant | Stateful, 1,000 runs |
 
 ### Key Properties
 
@@ -225,20 +297,17 @@ These hold under all tested conditions:
 
 ## Gas Benchmarks
 
-Measured with `forge snapshot` on Solc 0.8.30, EVM Cancun. Numbers are full swap transaction costs (includes base V4 swap, token transfers, and hook overhead).
+Measured with `forge snapshot` on Solc 0.8.30, EVM Cancun. Verified against live Sepolia traces.
 
-### Swap path costs
+### Hook overhead per swap (from live Sepolia traces)
 
-| Scenario | Gas | Notes |
+| Callback | Gas | Notes |
 |----------|-----|-------|
-| First swap (no prior price) | ~165,000 | Short-circuits to `DEFAULT_FEE` — no EWMA computation |
-| Subsequent swap (dynamic fee) | ~263,000 | Full path: 1 SLOAD + EWMA + fee curve + 1 SSTORE + event |
-
-The ~98,000 gas difference between first and subsequent swaps covers the full EWMA computation path in `beforeSwap` and the SSTORE in `afterSwap`.
+| `beforeSwap` (cold SLOAD) | ~15,900 | Includes EWMA compute + fee curve |
+| `afterSwap` (warm SSTORE) | ~13,100 | Slot already warm from `beforeSwap` |
+| **Total hook overhead** | **~29,000** | Added on top of base V4 swap cost |
 
 ### Storage packing impact
-
-`VolatilityState` is packed into one 256-bit slot. This means the slot warmed by `beforeSwap`'s SLOAD is the same slot written by `afterSwap`'s SSTORE — costing ~5,000 gas instead of ~20,000 gas (cold write). Without packing (3 separate slots):
 
 | | This hook (packed) | Naive (3 slots) | Saving |
 |--|--|--|--|
@@ -254,7 +323,7 @@ forge snapshot                # capture baseline
 forge snapshot --check        # fail if any test regresses
 ```
 
-The `.gas-snapshot` file is committed to the repo. Any PR that increases gas on a tracked test will fail `--check` in CI.
+The `.gas-snapshot` file is committed. Any change that increases gas on a tracked test will fail `--check`.
 
 ---
 
@@ -263,10 +332,10 @@ The `.gas-snapshot` file is committed to the repo. Any PR that increases gas on 
 ### Local (Anvil)
 
 ```bash
-# Terminal 1: Start Anvil
+# Terminal 1
 anvil
 
-# Terminal 2: Deploy
+# Terminal 2
 forge script script/DeployAnvil.s.sol \
     --rpc-url http://localhost:8545 \
     --private-key 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80 \
@@ -276,17 +345,16 @@ forge script script/DeployAnvil.s.sol \
 ### Testnet (Sepolia)
 
 ```bash
-forge script script/DeploySepolia.s.sol \
+cp .env.example .env
+# set SEPOLIA_RPC_URL and PRIVATE_KEY
+
+source .env && forge script script/DeploySepolia.s.sol \
     --rpc-url $SEPOLIA_RPC_URL \
-    --account deployer \
-    --sender $DEPLOYER_ADDRESS \
-    --broadcast \
-    --verify
+    --private-key $PRIVATE_KEY \
+    --broadcast -vvvv
 ```
 
 ### Creating a Pool with This Hook
-
-Pool creation is a two-step flow. In this version of v4-core, `afterInitialize` does not receive `hookData`, so config is registered in a separate call after initialization:
 
 ```solidity
 // Step 1 — initialize the pool (DYNAMIC_FEE_FLAG required)
@@ -299,12 +367,12 @@ PoolKey memory key = PoolKey({
 });
 poolManager.initialize(key, sqrtPriceX96);
 
-// Step 2 — register the fee config (immutable after this call)
+// Step 2 — register fee config (immutable after this call)
 hook.setPoolConfig(key, PoolConfig({
-    minFee: 100,       // 0.01% — floor fee in calm markets
+    minFee: 500,       // 0.05% — floor fee in calm markets
     maxFee: 10000,     // 1.00% — ceiling fee in volatile markets
-    decayFactor: 950,  // EWMA decay (higher = more reactive)
-    useSigmoid: false  // true for sigmoid curve, false for linear
+    decayFactor: 900,  // EWMA decay (higher = more reactive)
+    useSigmoid: false  // linear curve
 }));
 ```
 
@@ -312,29 +380,26 @@ hook.setPoolConfig(key, PoolConfig({
 
 ## Configuration Guide
 
-| Parameter     | Type     | Range         | Description                                                                                                                                 |
-| ------------- | -------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `minFee`      | `uint24` | 1 – 999,999   | Floor fee in pips (100 = 0.01%). Applied when volatility is near zero.                                                                      |
-| `maxFee`      | `uint24` | 1 – 1,000,000 | Ceiling fee in pips (10,000 = 1.00%). Applied at maximum volatility.                                                                        |
-| `decayFactor` | `uint32` | 1 – 999       | EWMA decay parameter (out of 1000). Higher = recent swaps weighted more heavily. 950 is a good default.                                     |
-| `useSigmoid`  | `bool`   | true/false    | If true, uses a sigmoid curve that flattens at extremes. If false, linear mapping. Sigmoid prevents unreasonable fees during flash crashes. |
+| Parameter | Type | Range | Description |
+|-----------|------|-------|-------------|
+| `minFee` | `uint24` | 1 – 999,999 | Floor fee in pips (100 = 0.01%). Applied when volatility is near zero. |
+| `maxFee` | `uint24` | 1 – 1,000,000 | Ceiling fee in pips (10,000 = 1.00%). Applied at maximum volatility. |
+| `decayFactor` | `uint32` | 1 – 999 | EWMA decay (out of 1000). Higher = recent swaps weighted more. 900 is a good default. |
+| `useSigmoid` | `bool` | — | Sigmoid curve flattens at extremes, preventing extreme fee jumps during flash crashes. Linear is simpler to reason about. |
 
 ### Recommended Configurations
 
 **Blue-chip pairs** (ETH/USDC, WBTC/ETH):
-
 ```
 minFee: 100, maxFee: 3000, decayFactor: 900, useSigmoid: false
 ```
 
 **Volatile pairs** (memecoins, new tokens):
-
 ```
 minFee: 500, maxFee: 10000, decayFactor: 950, useSigmoid: true
 ```
 
 **Stablecoin pairs** (USDC/USDT, DAI/USDC):
-
 ```
 minFee: 10, maxFee: 500, decayFactor: 800, useSigmoid: false
 ```
@@ -347,69 +412,53 @@ minFee: 10, maxFee: 500, decayFactor: 800, useSigmoid: false
 V4-DynamicFeeHook/
 ├── src/
 │   ├── core/
-│   │   ├── Constants.sol           Protocol constants
-│   │   ├── Errors.sol              Custom errors
-│   │   └── Types.sol               Shared structs
+│   │   ├── Constants.sol
+│   │   ├── Errors.sol
+│   │   └── Types.sol
 │   ├── interfaces/
-│   │   └── IDynamicFeeHook.sol     External contract interface
+│   │   └── IDynamicFeeHook.sol
 │   ├── libraries/
-│   │   ├── FeeCalculator.sol       Volatility → fee mapping
-│   │   └── VolatilityOracle.sol    EWMA volatility math
-│   └── DynamicFeeHook.sol          Concrete hook implementation
+│   │   ├── FeeCalculator.sol
+│   │   └── VolatilityOracle.sol
+│   └── DynamicFeeHook.sol
 ├── test/
 │   ├── utils/
-│   │   ├── BaseTest.sol            V4 infrastructure deployer
-│   │   ├── Deployers.sol           Token helpers
-│   │   └── libraries/
-│   │       └── EasyPosm.sol        Position manager helpers
 │   ├── unit/
-│   │   ├── BaseTest.t.sol          Abstract hook test base
-│   │   ├── SetPoolConfig.t.sol     Config validation tests
-│   │   ├── BeforeSwap.t.sol        Fee computation tests
-│   │   └── AfterSwap.t.sol         EWMA state tests
-│   └── fuzz/
-│       └── DynamicFeeHookFuzz.t.sol  Property tests
+│   ├── fuzz/
+│   └── invariant/
 ├── script/
-│   ├── 00_DeployHook.s.sol         Hook deployment (CREATE2 + HookMiner)
-│   ├── DeployAnvil.s.sol           Local deployment script
-│   └── DeploySepolia.s.sol         Testnet deployment script
-├── foundry.toml                    Foundry configuration
-└── README.md                       This file
+│   ├── 00_DeployHook.s.sol
+│   ├── 01_CreatePoolAndAddLiquidity.s.sol
+│   ├── 02_AddLiquidity.s.sol
+│   ├── 03_Swap.s.sol
+│   ├── DeployAnvil.s.sol
+│   └── DeploySepolia.s.sol
+├── .gas-snapshot
+├── foundry.toml
+└── README.md
 ```
 
 ---
 
 ## Technical References
 
-**Uniswap V4 Core:**
-
-- [V4 Overview](https://docs.uniswap.org/contracts/v4/overview)
-- [Dynamic Fees Documentation](https://docs.uniswap.org/contracts/v4/concepts/dynamic-fees)
-- [Hooks Concepts](https://docs.uniswap.org/contracts/v4/concepts/hooks)
-- [Building Your First Hook](https://docs.uniswap.org/contracts/v4/guides/hooks/your-first-hook)
-- [v4-core Repository](https://github.com/Uniswap/v4-core)
-- [v4-periphery Repository](https://github.com/Uniswap/v4-periphery)
+**Uniswap V4:**
+- [V4 Overview](https://docs.uniswap.org/contracts/v4/overview) · [Dynamic Fees](https://docs.uniswap.org/contracts/v4/concepts/dynamic-fees) · [Hooks Concepts](https://docs.uniswap.org/contracts/v4/concepts/hooks)
+- [v4-core](https://github.com/Uniswap/v4-core) · [v4-periphery](https://github.com/Uniswap/v4-periphery)
 
 **Hook Ecosystem:**
-
-- [awesome-uniswap-hooks](https://github.com/fewwwww/awesome-uniswap-hooks) — Community hook catalog
-- [Uniswap Hook Registry](https://github.com/Uniswap/hooklist) — Official deployed hooks list
-- [HookRank](https://hookrank.io) — Hook analytics dashboard
-
-**Security:**
-
-- [Hacken: Auditing V4 Hooks](https://hacken.io/discover/auditing-uniswap-v4-hooks/)
-- [QuillAudits: V4 Hook Security](https://www.quillaudits.com/research/uniswap-development/uniswap-v4/uniswap-v4-hooks-and-security)
+- [awesome-uniswap-hooks](https://github.com/fewwwww/awesome-uniswap-hooks) · [HookRank](https://hookrank.io)
 
 **Dependencies:**
+- [Solady FixedPointMathLib](https://github.com/Vectorized/solady/blob/main/src/utils/FixedPointMathLib.sol) — `lnWad`, `mulWad`, `mulDiv`
 
-- [Solady FixedPointMathLib](https://github.com/Vectorized/solady/blob/main/src/utils/FixedPointMathLib.sol)
+**Security:**
+- [Hacken: Auditing V4 Hooks](https://hacken.io/discover/auditing-uniswap-v4-hooks/)
 
 ---
 
 ## Roadmap
 
-- [x] Project scaffold
 - [x] Layered source architecture (core / interfaces / libraries)
 - [x] EWMA volatility model (`VolatilityOracle`)
 - [x] Linear and sigmoid fee curves (`FeeCalculator`)
@@ -417,18 +466,12 @@ V4-DynamicFeeHook/
 - [x] NatSpec documentation throughout
 - [x] Unit tests — `SetPoolConfig`, `BeforeSwap`, `AfterSwap`
 - [x] Fuzz tests — fee bounds, EWMA overflow, config validity
-- [ ] Invariant tests
-- [ ] Gas benchmarks (`forge snapshot`)
-- [ ] Deployment scripts (Anvil + Sepolia)
+- [x] Invariant tests
+- [x] Gas snapshot (`forge snapshot`)
+- [x] Deployment scripts (Anvil + Sepolia)
+- [x] Live deployment on Sepolia with verified fee changes
 - [ ] GitHub Actions CI
-
----
-
-## Contributing
-
-This project is maintained by [CodesenSys](https://github.com/CodesenSys). Issues and pull requests are welcome.
-
-Before contributing, please read the [ARCHITECTURE.md](docs/ARCHITECTURE.md) to understand the design decisions and constraints.
+- [ ] Formal security review
 
 ---
 
@@ -439,5 +482,7 @@ MIT — see [LICENSE](LICENSE) for details.
 ---
 
 <p align="center">
-  Built by <a href="https://github.com/CodesenSys"><strong>CodesenSys</strong></a> · Solidity · Foundry · Solady · Uniswap V4
+  Built by <a href="https://github.com/CodesenSys"><strong>Haseeb Ali (CodesenSys)</strong></a>
+  <br/>
+  Solidity · Foundry · Solady · Uniswap V4
 </p>
